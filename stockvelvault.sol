@@ -31,13 +31,11 @@ contract StokvelVault {
 
     constructor(
         address[] memory _members,
-        uint256 _contributionAmountAvax, // whole AVAX, e.g. 1 = 1 AVAX
+        uint256 _contributionAmount,
         uint256 _approvalThreshold
     ) {
         require(_members.length >= 2, "Need at least 2 members");
-
-        uint256 _weiAmount = _contributionAmountAvax * 1e18;
-        require(_weiAmount > 0, "Amount must be above zero");
+        require(_contributionAmount > 0, "Amount must be above zero");
         require(
             _approvalThreshold > 0 && _approvalThreshold <= _members.length,
             "Bad approval threshold"
@@ -52,10 +50,10 @@ contract StokvelVault {
             emit MemberRegistered(m);
         }
 
-        contributionAmount = _weiAmount;
+        contributionAmount = _contributionAmount;
         approvalThreshold = _approvalThreshold;
         rulesHash = keccak256(
-            abi.encode(_members, _weiAmount, _approvalThreshold)
+            abi.encode(_members, _contributionAmount, _approvalThreshold)
         );
     }
 
