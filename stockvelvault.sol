@@ -11,10 +11,12 @@ contract StokvelVault {
     mapping(address => bool) public isMember;
     uint256 public immutable contributionAmount; // in wei (1 AVAX = 1e18 wei)
     uint256 public immutable approvalThreshold;  // approvals needed to release a payout
+    uint256 public immutable roundDuration;      // seconds before a stalled round can be refunded (0 = no deadline)
     bytes32 public immutable rulesHash;          // fingerprint of the agreed rules
 
     // ---------- State ----------
     uint256 public currentRound; // 0-based; this round's recipient is members[currentRound]
+    uint256 public roundDeadline; // timestamp after which payers can claim a refund if roundDuration > 0
     mapping(uint256 => mapping(address => bool)) public hasPaid;     // round => member => paid?
     mapping(uint256 => uint256) public paidCount;                    // round => number of payers
     mapping(uint256 => mapping(address => bool)) public hasApproved; // round => member => approved?
@@ -27,12 +29,14 @@ contract StokvelVault {
     event Contributed(uint256 indexed round, address indexed member, uint256 amount);
     event Approved(uint256 indexed round, address indexed member);
     event PayoutReleased(uint256 indexed round, address indexed recipient, uint256 amount);
+    event RefundClaimed(uint256 indexed round, address indexed member, uint256 amount);
     event Withdrawn(address indexed recipient, uint256 amount);
 
     constructor(
         address[] memory _members,
         uint256 _contributionAmount,
-        uint256 _approvalThreshold
+        uint256 _approvalThreshold,
+        uint256 _roundDuration
     ) {
         require(_members.length >= 2, "Need at least 2 members");
         require(_contributionAmount > 0, "Amount must be above zero");
@@ -52,8 +56,12 @@ contract StokvelVault {
 
         contributionAmount = _contributionAmount;
         approvalThreshold = _approvalThreshold;
+        roundDuration = _roundDuration;
+        if (_roundDuration > 0) {
+            roundDeadline = block.timestamp + _roundDuration;
+        }
         rulesHash = keccak256(
-            abi.encode(_members, _contributionAmount, _approvalThreshold)
+            abi.encode(_members, _contributionAmount, _approvalThreshold, _roundDuration)
         );
     }
 
@@ -84,6 +92,10 @@ contract StokvelVault {
 
     /// @notice Approve releasing this round's pot to the current recipient.
     function approvePayout() external onlyMember cycleActive {
+        require(hasPaid[currentRound][msg.sender], "Must contribute before approving");
+        if (approvalThreshold < members.length) {
+            require(msg.sender != members[currentRound], "Recipient cannot approve");
+        }
         require(!hasApproved[currentRound][msg.sender], "Already approved");
 
         hasApproved[currentRound][msg.sender] = true;
@@ -102,12 +114,37 @@ contract StokvelVault {
         uint256 pot = contributionAmount * members.length;
 
         currentRound = round + 1;          // update state first
+        if (roundDuration > 0 && currentRound < members.length) {
+            roundDeadline = block.timestamp + roundDuration;
+        }
         pendingPayout[recipient] += pot;   // credit the recipient (they withdraw it themselves)
 
         emit PayoutReleased(round, recipient, pot);
     }
 
-    /// @notice Recipients collect their released payout (pull payment = safer).
+    /// @notice Claim a refund if the round deadline has passed without a payout release.
+    function claimRefund() external onlyMember cycleActive {
+        require(roundDuration > 0, "No round deadline");
+        require(block.timestamp >= roundDeadline, "Round still active");
+
+        uint256 round = currentRound;
+        require(hasPaid[round][msg.sender], "Nothing contributed this round");
+
+        hasPaid[round][msg.sender] = false;
+        paidCount[round] -= 1;
+        totalContributed[msg.sender] -= contributionAmount;
+
+        if (hasApproved[round][msg.sender]) {
+            hasApproved[round][msg.sender] = false;
+            approvalCount[round] -= 1;
+        }
+
+        pendingPayout[msg.sender] += contributionAmount;
+
+        emit RefundClaimed(round, msg.sender, contributionAmount);
+    }
+
+    /// @notice Recipients (or refunded members) collect their funds (pull payment = safer).
     function withdraw() external {
         uint256 amount = pendingPayout[msg.sender];
         require(amount > 0, "Nothing to withdraw");
@@ -122,6 +159,14 @@ contract StokvelVault {
     // ---------- Read-only helpers (handy for the demo) ----------
     function memberCount() external view returns (uint256) {
         return members.length;
+    }
+
+    function getMembers() external view returns (address[] memory) {
+        return members;
+    }
+
+    function isCycleComplete() external view returns (bool) {
+        return currentRound >= members.length;
     }
 
     function currentRecipient() external view cycleActive returns (address) {
