@@ -53,15 +53,18 @@ This process continues until every registered member has received their turn.
 | Function | Description |
 |---|---|
 | `contribute()` | Allows a registered member to contribute to the current round. |
-| `approvePayout()` | Allows a registered member to approve the current payout. |
+| `approvePayout()` | Allows a paid member (excluding the recipient when `approvalThreshold < members.length`) to approve the current payout. |
 | `releasePayout()` | Releases the pot once all contributions and required approvals are received. |
-| `withdraw()` | Allows a recipient to withdraw their released payout. |
+| `claimRefund()` | Allows a paid member to reclaim their current-round contribution if `roundDeadline` has passed. |
+| `withdraw()` | Allows a recipient or refunded member to withdraw their pending balance. |
 
 ### Read-Only Functions
 
 | Function | Description |
 |---|---|
 | `memberCount()` | Returns the total number of registered members. |
+| `getMembers()` | Returns the full list of registered member addresses. |
+| `isCycleComplete()` | Returns `true` once all rounds have been completed. |
 | `currentRecipient()` | Returns the address of the current payout recipient. |
 | `vaultBalance()` | Returns the contract's current balance. |
 
@@ -73,6 +76,7 @@ The contract emits events to maintain an on-chain activity record.
 - `Contributed`
 - `Approved`
 - `PayoutReleased`
+- `RefundClaimed`
 - `Withdrawn`
 
 ## Technology Stack
@@ -84,13 +88,14 @@ The contract emits events to maintain an on-chain activity record.
 
 ## Deployment Parameters
 
-The constructor accepts three parameters:
+The constructor accepts four parameters:
 
 ```solidity
 constructor(
     address[] memory _members,
-    uint256 _contributionAmountAvax,
-    uint256 _approvalThreshold
+    uint256 _contributionAmount,
+    uint256 _approvalThreshold,
+    uint256 _roundDuration
 )
 ```
 
@@ -103,16 +108,38 @@ _members = [
     0xMemberAddress3
 ];
 
-_contributionAmountAvax = 1;
+_contributionAmount = 1000000000000000000; // 1 AVAX in wei (1e18)
 
 _approvalThreshold = 2;
+
+_roundDuration = 604800; // 7 days in seconds (use 0 for no deadline)
 ```
 
 In this example:
 - Three members participate.
-- Each member contributes 1 AVAX per round.
-- At least two members must approve each payout.
+- Each member contributes 1 AVAX (`1e18` wei) per round.
+- At least two non-recipient members must approve each payout.
+- If a round stalls past 7 days, contributors can call `claimRefund()` and `withdraw()`.
 - The recipient receives a total of 3 AVAX per round.
+
+## Local Development & Testing
+
+Install dependencies and run the Hardhat test suite:
+
+```bash
+npm install
+npm test
+```
+
+To deploy to Avalanche Fuji Testnet:
+
+1. Copy `.env.example` to `.env` and fill in `FUJI_RPC_URL` and `PRIVATE_KEY`.
+2. Update the constructor arguments in `scripts/deploy.js` if needed.
+3. Run:
+
+```bash
+npm run deploy:fuji
+```
 
 ## Security Considerations
 
